@@ -1,15 +1,51 @@
 from flask import Blueprint, request, jsonify, current_app
-from services.storage import save_file_to_gridfs 
+from services.storage import save_file_to_gridfs, save_bytes_to_gridfs
 from blueprints.models import get_model_by_id
 from services.inference_manager import start_managed_inference
 from bson.objectid import ObjectId
 import json as _json
 from db import get_db
 import datetime
-from bson.objectid import ObjectId
 from utils.security import jwt_required 
+from pathlib import Path
+import io
+import re
+
+from PIL import Image
 
 datasets_bp = Blueprint('datasets', __name__)
+
+
+PATCH_SIZE = 256
+
+
+def _is_tiff_filename(filename: str) -> bool:
+    lower = (filename or "").lower()
+    return lower.endswith('.tif') or lower.endswith('.tiff')
+
+
+def _series_name_from_filename(filename: str) -> str:
+    stem = Path(filename).stem
+    series = re.sub(r"\s*-\s*\d+$", "", stem).strip()
+    return series or stem
+
+
+def _iter_tiff_patches(file_bytes: bytes, patch_size: int = PATCH_SIZE):
+    with Image.open(io.BytesIO(file_bytes)) as img:
+        img = img.convert("RGB")
+        width, height = img.size
+
+        for top in range(0, height, patch_size):
+            for left in range(0, width, patch_size):
+                right = left + patch_size
+                bottom = top + patch_size
+                if right > width or bottom > height:
+                    continue
+
+                patch = img.crop((left, top, right, bottom))
+                patch_buf = io.BytesIO()
+                patch.save(patch_buf, format="TIFF")
+                yield left, top, patch_buf.getvalue()
 
 @datasets_bp.route('/upload', methods=['POST'])
 @jwt_required
@@ -33,17 +69,59 @@ def upload_dataset(current_user_id):
         return jsonify({"error": "This model requires exactly 5 images (DAPI, FITC, ORANGE, AQUA, SKY)."}), 400
 
     file_references = []
+    intelliclinix_root = Path(__file__).resolve().parents[2]
+    data_root = intelliclinix_root / "data"
+    data_root.mkdir(parents=True, exist_ok=True)
+
     for file in files:
         try:
-            gridfs_id = save_file_to_gridfs(
-                file,
-                metadata={'type': 'image', 'uploader': current_user_id}
-            )
-            file_references.append({
-                "gridfs_id": gridfs_id,
-                "filename": file.filename,
-                "type": "image"
-            })
+            if _is_tiff_filename(file.filename):
+                tiff_bytes = file.read()
+                series_name = _series_name_from_filename(file.filename)
+                series_dir = data_root / series_name
+                series_dir.mkdir(parents=True, exist_ok=True)
+
+                parent_stem = Path(file.filename).stem
+                patch_count = 0
+                for left, top, patch_bytes in _iter_tiff_patches(tiff_bytes, patch_size=PATCH_SIZE):
+                    patch_name = f"{parent_stem}_patch_x{left:05d}_y{top:05d}.tif"
+
+                    # Persist local patch copy for traceability and offline workflows.
+                    with open(series_dir / patch_name, "wb") as f:
+                        f.write(patch_bytes)
+
+                    gridfs_id = save_bytes_to_gridfs(
+                        patch_bytes,
+                        filename=patch_name,
+                        metadata={
+                            'type': 'image',
+                            'uploader': current_user_id,
+                            'source_tiff': file.filename,
+                            'series_name': series_name,
+                            'patch_size': PATCH_SIZE,
+                            'patch_x': left,
+                            'patch_y': top,
+                        },
+                    )
+                    file_references.append({
+                        "gridfs_id": gridfs_id,
+                        "filename": patch_name,
+                        "type": "image",
+                    })
+                    patch_count += 1
+
+                if patch_count == 0:
+                    return jsonify({"error": f"No complete {PATCH_SIZE}x{PATCH_SIZE} patches generated for {file.filename}"}), 400
+            else:
+                gridfs_id = save_file_to_gridfs(
+                    file,
+                    metadata={'type': 'image', 'uploader': current_user_id}
+                )
+                file_references.append({
+                    "gridfs_id": gridfs_id,
+                    "filename": file.filename,
+                    "type": "image"
+                })
         except Exception as e:
             return jsonify({"error": f"Failed to save file {file.filename}: {e}"}), 500
 
@@ -96,7 +174,7 @@ def upload_dataset(current_user_id):
 
         # Start inference synchronously (same behavior as /inferences/start endpoint)
         try:
-            start_managed_inference(str(inference_id), params)
+            start_managed_inference(str(inference_id))
             response_payload['inference_id'] = str(inference_id)
         except Exception as e:
             # update inference doc to failed

@@ -127,9 +127,13 @@ export default function InferenceDetailPage() {
 
 
     // 2. Helper to fetch file URL
-    const fetchFileUrl = async (gridfsId: string): Promise<string | undefined> => {
+    const fetchFileUrl = async (
+        gridfsId: string,
+        opts?: { previewImage?: boolean }
+    ): Promise<string | undefined> => {
         try {
-            const response = await apiFetch(`/api/files/${gridfsId}`);
+            const query = opts?.previewImage ? "?preview=1" : "";
+            const response = await apiFetch(`/api/files/${gridfsId}${query}`);
             if (!response.ok) throw new Error("Failed");
             const blob = await response.blob();
             return URL.createObjectURL(blob);
@@ -195,7 +199,7 @@ export default function InferenceDetailPage() {
             const sourceId = result.source_image_gridfs_id;
 
             const [src, stitched, compare, cls, inst, nuclei] = await Promise.all([
-                sourceId ? fetchFileUrl(sourceId) : undefined,
+                sourceId ? fetchFileUrl(sourceId, { previewImage: true }) : undefined,
                 stitchedId ? fetchFileUrl(stitchedId) : undefined,
                 compareId ? fetchFileUrl(compareId) : undefined,
                 classId ? fetchFileUrl(classId) : undefined,
@@ -259,7 +263,7 @@ export default function InferenceDetailPage() {
             await Promise.all(toLoad.map(async (r) => {
                 const thumbId = r.source_image_gridfs_id;
                 if (thumbId) {
-                    const url = await fetchFileUrl(thumbId);
+                    const url = await fetchFileUrl(thumbId, { previewImage: true });
                     if (url) newUrls[r.source_filename] = url;
                 }
             }));
@@ -310,6 +314,21 @@ export default function InferenceDetailPage() {
         );
     };
 
+    const allImageFilenames = useMemo(
+        () => navigableImages.map((img) => img.source_filename),
+        [navigableImages],
+    );
+
+    const allSelected = allImageFilenames.length > 0 && allImageFilenames.every((name) => selectedFilenames.includes(name));
+
+    const toggleSelectAll = () => {
+        if (allSelected) {
+            setSelectedFilenames([]);
+            return;
+        }
+        setSelectedFilenames(allImageFilenames);
+    };
+
     const sendToCvat = async () => {
         if (!inference || selectedFilenames.length === 0) {
             toast.error("Select at least one image.");
@@ -322,12 +341,17 @@ export default function InferenceDetailPage() {
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ filenames: selectedFilenames }),
             });
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || "Failed to push");
-            setCvatLink(data.task_url || data.url);
-            toast.success("Sent to CVAT");
+            const payload = await response.json();
+            if (!response.ok) throw new Error(payload.error || "Failed to push");
+
+            const result = payload?.data || {};
+            const uploadedCount = result.uploaded_images ?? selectedFilenames.length;
+            const taskUrl = result.url || result.task_url || result?.tasks?.nucleus?.url || result?.tasks?.gene?.url || null;
+
+            setCvatLink(taskUrl);
+            toast.success(`${uploadedCount} image(s) uploaded to CVAT successfully.`);
         } catch (e: any) {
-            toast.error(e.message);
+            toast.error(e?.message || "Failed to push to CVAT");
         } finally {
             setIsSending(false);
         }
@@ -450,6 +474,15 @@ export default function InferenceDetailPage() {
                                 className="rounded-sm bg-transparent border-white/50 focus:ring-0 checked:bg-cvat-primary"
                             />
                             Needs Correction
+                        </label>
+                        <label className="bg-black/60 backdrop-blur text-white px-3 py-1.5 rounded-full text-xs flex items-center gap-2 cursor-pointer hover:bg-black/80 transition-colors">
+                            <input
+                                type="checkbox"
+                                checked={allSelected}
+                                onChange={toggleSelectAll}
+                                className="rounded-sm bg-transparent border-white/50 focus:ring-0 checked:bg-cvat-primary"
+                            />
+                            Select All
                         </label>
                     </div>
 

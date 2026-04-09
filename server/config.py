@@ -9,6 +9,11 @@ class Config:
     CVAT_API_URL = os.getenv('CVAT_API_URL', 'http://localhost:8080/')
     CVAT_ADMIN_USER = os.getenv('CVAT_ADMIN_USER', 'Vanjivaka_Sairam')
     CVAT_ADMIN_PASSWORD = os.getenv('CVAT_ADMIN_PASSWORD', 'Intelli1@pass')
+    CVAT_DDISH_PROJECT = os.getenv('CVAT_DDISH_PROJECT', 'D-DISH-HBCH')
+    CVAT_DDISH_NUCLEUS_TASK = os.getenv('CVAT_DDISH_NUCLEUS_TASK', 'Nucleus')
+    CVAT_DDISH_GENE_TASK = os.getenv('CVAT_DDISH_GENE_TASK', 'Gene')
+    CVAT_DDISH_SEGMENT_SIZE = os.getenv('CVAT_DDISH_SEGMENT_SIZE', 50)
+    CVAT_DDISH_OVERLAP = os.getenv('CVAT_DDISH_OVERLAP', 0)
     
     # Model Paths
     CELLPOSE_MODEL_PATH = os.getenv('CELLPOSE_MODEL_PATH')

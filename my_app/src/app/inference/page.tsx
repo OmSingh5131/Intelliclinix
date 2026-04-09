@@ -81,7 +81,7 @@ export default function InferencePage() {
       }
 
       toast.success("Inference started");
-      router.push(`/results/${data.inference_id}`);
+      router.push(`/results/inferences?id=${data.inference_id}`);
     } catch (error) {
       console.error(error);
       toast.error(error instanceof Error ? error.message : "Inference failed");

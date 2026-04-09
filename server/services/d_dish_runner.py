@@ -397,6 +397,7 @@ class DDishRunner(ModelRunner):
              
              # Keep track of detections for this specific image to build the JSON
              current_image_detections = []
+             current_image_gene_detections = []
 
              # --- Inference Pipeline ---
              inst_mask = cellpose_segment(cp_model, rgb)
@@ -455,6 +456,19 @@ class DDishRunner(ModelRunner):
                             }
                             all_rows.append(row_data)
                             current_image_detections.append(row_data)
+                            current_image_gene_detections.append({
+                                "image": img_name,
+                                "nucleus_id": int(nid),
+                                "cls_id": int(cls_id),
+                                "cls_name_model": ID2PRETTY.get(cls_id, f"cls{cls_id}"),
+                                "confidence": float(dets_conf[j]),
+                                "bbox": {
+                                    "x1": float(box_adj[0]),
+                                    "y1": float(box_adj[1]),
+                                    "x2": float(box_adj[2]),
+                                    "y2": float(box_adj[3]),
+                                },
+                            })
 
              # --- Artifact Generation ---
              
@@ -466,6 +480,17 @@ class DDishRunner(ModelRunner):
                  nuclei_json_bytes,
                  filename=f"{img_stem}_nuclei.json",
                  metadata={"inference_id": str(inference_id), "source_image_id": str(gridfs_id), "type": "nuclei_json"}
+             )
+
+             gene_detections_data = {
+                 "image_id": img_name,
+                 "detections": current_image_gene_detections,
+             }
+             gene_detections_json_bytes = json.dumps(gene_detections_data).encode('utf-8')
+             gene_detections_json_id = save_bytes_to_gridfs(
+                 gene_detections_json_bytes,
+                 filename=f"{img_stem}_gene_detections.json",
+                 metadata={"inference_id": str(inference_id), "source_image_id": str(gridfs_id), "type": "gene_detections_json"}
              )
 
              # 1. Stitched Overlay
@@ -541,6 +566,11 @@ class DDishRunner(ModelRunner):
                          "kind": "nuclei_json",
                          "gridfs_id": str(nuclei_json_id),
                          "filename": f"{img_stem}_nuclei.json",
+                     },
+                     {
+                         "kind": "gene_detections_json",
+                         "gridfs_id": str(gene_detections_json_id),
+                         "filename": f"{img_stem}_gene_detections.json",
                      },
                      {
                          "kind": "overlay_stitched",
